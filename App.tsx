@@ -1,8 +1,9 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
   Image,
+  ImageBackground,
   Linking,
   Platform,
   SafeAreaView,
@@ -25,6 +26,13 @@ import * as Speech from 'expo-speech';
 
 // Логотип Qamqor (файл assets/logo.png)
 const LOGO = require('./assets/logo.png');
+const HEADER_IMAGE = require('./assets/header.jpg'); // таулар мен киіз үй
+
+// Сервер ИИ-помощника (Supabase). Значения берутся из файла .env.local
+const SUPABASE_URL = process.env.EXPO_PUBLIC_SUPABASE_URL ?? '';
+const SUPABASE_KEY = process.env.EXPO_PUBLIC_SUPABASE_KEY ?? '';
+const AI_READY = SUPABASE_URL.startsWith('https://') && !SUPABASE_URL.includes('ВАШ') && SUPABASE_KEY.length > 20;
+type AiMessage = { role: 'user' | 'assistant'; content: string };
 
 // Показывать уведомление, даже когда приложение открыто
 Notifications.setNotificationHandler({
@@ -64,6 +72,22 @@ const T = {
     sosNoLocation: 'Орныңыз анықталмады, хабар орынсыз дайындалды.',
     myLocation: 'Менің орным',
     sosBar: 'Көмек керек',
+    aiTitle: 'Qamqor көмекші',
+    aiEntry: 'Көмекшіден сұрау',
+    aiEntrySub: 'Телефон туралы кез келген сұрақ қойыңыз',
+    aiPlaceholder: 'Сұрағыңызды жазыңыз…',
+    aiMicHint: 'Жазу қиын болса, пернетақтадағы микрофонды басып, сұрағыңызды айтыңыз',
+    aiThinking: 'Көмекші ойланып жатыр…',
+    aiWelcome: 'Сәлеметсіз бе! Мен телефонды қолдануға көмектесемін. Не білгіңіз келеді?',
+    aiEx1: 'WhatsApp-та фото қалай жіберемін?',
+    aiEx2: 'Телефонның дыбысын қалай қаттырақ етемін?',
+    aiEx3: 'eGov-қа қалай кіремін?',
+    aiWarning: 'Көмекші қателесуі мүмкін. Денсаулық пен ақша туралы жақындарыңызбен ақылдасыңыз.',
+    aiNoNet: 'Интернет жоқ немесе сервер жауап бермеді. Сәлден соң қайталап көріңіз.',
+    aiNotSet: 'Көмекші әлі қосылмаған (сервер бапталмаған).',
+    aiTooLong: 'Сұрақ тым ұзын, қысқартып жазыңыз.',
+    aiEmpty: 'Алдымен сұрақ жазыңыз',
+    aiClear: 'Жаңа сұхбат',
     emergencyTitle: 'Жедел қызметтер',
     dialHint: 'Нөмір өзі теріледі, тек жасыл трубканы басыңыз',
     waError: 'WhatsApp ашылмады. Қолданба орнатылғанын тексеріңіз немесе қоңырау шалыңыз.',
@@ -152,7 +176,8 @@ const T = {
     replayIntro: 'Таныстыруды қайта көрсету',
     listen: 'Тыңдау',
     stopListen: 'Тоқтату',
-    readAloud: 'Еске салғышты дауыстап оқу',
+    readAloud: 'Еске салғыш пен көмекші жауабын дауыстап оқу',
+    sendAlso: 'Басқа жақындарға да жіберу:',
     noKkVoice:
       'Телефонда қазақ дауысы табылмады, сондықтан мәтінді орыс дауысы оқиды. Телефон баптауларындағы «Мәтінді дыбыстау» бөлімінен қазақ тілін қосып көріңіз.',
     intro1: 'Жақындарға бір басумен қоңырау',
@@ -183,6 +208,22 @@ const T = {
     sosNoLocation: 'Не удалось определить место, сообщение подготовлено без него.',
     myLocation: 'Где я',
     sosBar: 'Нужна помощь',
+    aiTitle: 'Qamqor көмекші',
+    aiEntry: 'Спросить помощника',
+    aiEntrySub: 'Задайте любой вопрос о телефоне',
+    aiPlaceholder: 'Напишите ваш вопрос…',
+    aiMicHint: 'Если трудно печатать, нажмите микрофон на клавиатуре и скажите вопрос',
+    aiThinking: 'Помощник думает…',
+    aiWelcome: 'Здравствуйте! Я помогу разобраться с телефоном. Что вы хотите узнать?',
+    aiEx1: 'Как отправить фото в WhatsApp?',
+    aiEx2: 'Как сделать звук телефона громче?',
+    aiEx3: 'Как войти в eGov?',
+    aiWarning: 'Помощник может ошибаться. О здоровье и деньгах советуйтесь с близкими.',
+    aiNoNet: 'Нет интернета или сервер не ответил. Попробуйте чуть позже.',
+    aiNotSet: 'Помощник ещё не подключён (сервер не настроен).',
+    aiTooLong: 'Вопрос слишком длинный, напишите короче.',
+    aiEmpty: 'Сначала напишите вопрос',
+    aiClear: 'Новый разговор',
     emergencyTitle: 'Экстренные службы',
     dialHint: 'Номер наберётся сам, останется нажать зелёную трубку',
     waError: 'Не удалось открыть WhatsApp. Проверьте, что он установлен, или позвоните.',
@@ -271,7 +312,8 @@ const T = {
     replayIntro: 'Показать знакомство заново',
     listen: 'Слушать',
     stopListen: 'Остановить',
-    readAloud: 'Читать напоминания вслух',
+    readAloud: 'Читать вслух напоминания и ответы помощника',
+    sendAlso: 'Отправить и другим близким:',
     noKkVoice:
       'На телефоне не найден казахский голос, поэтому текст прочитает русский голос. Попробуйте добавить казахский язык в настройках телефона, в разделе «Синтез речи».',
     intro1: 'Звонок близким одним нажатием',
@@ -341,6 +383,7 @@ type Task = {
   minute: number;
   repeat: 'once' | 'daily';
   when: 'today' | 'tomorrow' | 'week';
+  date?: string; // для разовых дел: день, на который назначено (ГГГГ-ММ-ДД)
   note?: Record<Lang, string>; // своя подпись вместо времени
   doneOn?: string; // день, когда отмечено «сделано» (ГГГГ-ММ-ДД)
   notificationId?: string;
@@ -349,6 +392,18 @@ type Task = {
 const pad = (n: number) => String(n).padStart(2, '0');
 const dayKey = (d: Date = new Date()) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 const isDone = (task: Task) => task.doneOn === dayKey();
+
+// Когда дело: сегодня, завтра, позже или уже прошло
+function dayOf(task: Task): 'today' | 'tomorrow' | 'later' | 'past' {
+  if (task.repeat === 'daily') return 'today';
+  if (!task.date) return task.when === 'week' ? 'later' : task.when; // старые записи без даты
+  const today = dayKey();
+  const tmr = new Date();
+  tmr.setDate(tmr.getDate() + 1);
+  if (task.date === today) return 'today';
+  if (task.date === dayKey(tmr)) return 'tomorrow';
+  return task.date < today ? 'past' : 'later';
+}
 
 // Ближайшее время: сегодня, а если уже прошло — завтра
 function nextDate(hour: number, minute: number) {
@@ -364,7 +419,7 @@ const CHANNEL_ID = 'reminders';
 
 const INITIAL_TASKS: Task[] = [
   { id: 't1', kind: 'pill', title: { kk: 'Таблетка қабылдау', ru: 'Принять таблетку' }, hour: 9, minute: 0, repeat: 'daily', when: 'today' },
-  { id: 't2', kind: 'doctor', title: { kk: 'Дәрігерге бару', ru: 'Сходить к врачу' }, hour: 14, minute: 30, repeat: 'once', when: 'today' },
+  { id: 't2', kind: 'doctor', title: { kk: 'Дәрігерге бару', ru: 'Сходить к врачу' }, hour: 14, minute: 30, repeat: 'once', when: 'today', date: dayKey() },
   { id: 't3', kind: 'pay', title: { kk: 'Коммуналдық төлем', ru: 'Оплатить коммуналку' }, hour: 12, minute: 0, repeat: 'once', when: 'week', note: { kk: 'Күні: 30.11', ru: 'Срок: 30.11' } },
 ];
 
@@ -484,6 +539,14 @@ export default function App() {
   const [kkVoice, setKkVoice] = useState<boolean | null>(null);
   const [kkWarned, setKkWarned] = useState(false);
   const [readAloud, setReadAloud] = useState(true);
+  // ИИ-помощник
+  const [aiOpen, setAiOpen] = useState(false);
+  const [aiMessages, setAiMessages] = useState<AiMessage[]>([]);
+  const [aiInput, setAiInput] = useState('');
+  const [aiLoading, setAiLoading] = useState(false);
+  const [aiError, setAiError] = useState('');
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const aiScroll = useRef<any>(null); // нужен только для прокрутки чата вниз
   const [big, setBig] = useState(false);
   const [dark, setDark] = useState(false);
   const [easy, setEasy] = useState(false);
@@ -617,14 +680,32 @@ export default function App() {
       if (typeof id === 'string') setReminderId(id);
     };
     // Нажали на уведомление
-    const tapSub = Notifications.addNotificationResponseReceivedListener((res) =>
-      pick(res.notification.request.content.data),
-    );
+    // Телефон запоминает последнее нажатие на уведомление: после обработки стираем его,
+    // иначе экран напоминания открывался бы снова при каждом запуске
+    const forgetLast = () => {
+      const clear = (Notifications as unknown as { clearLastNotificationResponseAsync?: () => Promise<void> })
+        .clearLastNotificationResponseAsync;
+      clear?.().catch(() => {});
+    };
+    const tapSub = Notifications.addNotificationResponseReceivedListener((res) => {
+      pick(res.notification.request.content.data);
+      forgetLast();
+    });
     // Уведомление пришло, пока приложение открыто
     const receiveSub = Notifications.addNotificationReceivedListener((n) => pick(n.request.content.data));
     // Приложение было закрыто и открылось нажатием на уведомление
     Notifications.getLastNotificationResponseAsync()
-      .then((res) => res && pick(res.notification.request.content.data))
+      .then((res) => {
+        if (!res) return;
+        // Берём только свежие нажатия (последние 10 минут)
+        const fired = res.notification.date;
+        if (typeof fired === 'number' && Date.now() - fired > 10 * 60_000) {
+          forgetLast();
+          return;
+        }
+        pick(res.notification.request.content.data);
+        forgetLast();
+      })
       .catch(() => {});
     return () => {
       tapSub.remove();
@@ -642,12 +723,18 @@ export default function App() {
     setObName(userName);
     setOnboarded(false);
   };
-  const todayTasks = tasks.filter((x) => x.when === 'today' || x.repeat === 'daily');
+  const todayTasks = tasks.filter((x) => dayOf(x) === 'today');
   const nextTask = todayTasks.find((x) => !isDone(x));
 
   const timeLabel = (task: Task) => {
     if (task.note) return task.note[lang];
-    const day = task.repeat === 'daily' ? t.daily : task.when === 'today' ? t.today : t.tomorrow;
+    const d = dayOf(task);
+    let day: string;
+    if (task.repeat === 'daily') day = t.daily;
+    else if (d === 'today') day = t.today;
+    else if (d === 'tomorrow') day = t.tomorrow;
+    else if (task.date) day = `${task.date.slice(8, 10)}.${task.date.slice(5, 7)}`; // прошедшее или дальнее: дата
+    else day = t.week;
     return `${pad(task.hour)}:${pad(task.minute)} · ${day}`;
   };
 
@@ -725,6 +812,7 @@ export default function App() {
       minute: m,
       repeat,
       when: repeat === 'daily' || dayKey(target) === dayKey() ? 'today' : 'tomorrow',
+      date: repeat === 'once' ? dayKey(target) : undefined,
     };
     try {
       task.notificationId = await schedule(task, mode);
@@ -1133,6 +1221,21 @@ export default function App() {
                   {t.callLong}: {sosContact.name}
                 </Text>
               </TouchableOpacity>
+              {contacts.filter((p) => p.id !== sosContact.id).length > 0 && (
+                <Text style={[st.emTitle, { marginTop: 6 }]}>{t.sendAlso}</Text>
+              )}
+              {contacts
+                .filter((p) => p.id !== sosContact.id)
+                .map((p) => (
+                  <TouchableOpacity
+                    key={p.id}
+                    style={st.sosAction}
+                    onPress={() => whatsapp(p.phone, sosText || t.sosMessage)}
+                  >
+                    <Ionicons name="logo-whatsapp" size={28} color={c.red} />
+                    <Text style={[st.sosActionText, { color: c.red }]}>{p.name}</Text>
+                  </TouchableOpacity>
+                ))}
             </View>
           )}
 
@@ -1370,6 +1473,142 @@ export default function App() {
     );
   }
 
+  // ----- ИИ-помощник -----
+  if (aiOpen) {
+    const askAi = async (preset?: string) => {
+      const question = (preset ?? aiInput).trim();
+      if (!question) return setAiError(t.aiEmpty);
+      if (question.length > 500) return setAiError(t.aiTooLong);
+      if (!AI_READY) return setAiError(t.aiNotSet);
+      stopSpeaking();
+      const history = aiMessages.slice(-6);
+      setAiMessages((m) => [...m, { role: 'user', content: question }]);
+      setAiInput('');
+      setAiError('');
+      setAiLoading(true);
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), 30000);
+      try {
+        const res = await fetch(`${SUPABASE_URL}/functions/v1/assistant`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            apikey: SUPABASE_KEY,
+            Authorization: `Bearer ${SUPABASE_KEY}`,
+          },
+          body: JSON.stringify({ question, lang, history }),
+          signal: ctrl.signal,
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || typeof data.answer !== 'string') {
+          // Подробности только в терминал Expo, пользователю простой текст
+          console.warn('AI error', res.status, data);
+          setAiError(t.aiNoNet);
+          return;
+        }
+        setAiMessages((m) => [...m, { role: 'assistant', content: data.answer }]);
+        if (readAloud) speak(data.answer); // ответ сразу читается вслух
+      } catch (e) {
+        console.warn('AI request failed', e);
+        setAiError(t.aiNoNet);
+      } finally {
+        clearTimeout(timer);
+        setAiLoading(false);
+      }
+    };
+    const lastAnswer = [...aiMessages].reverse().find((m) => m.role === 'assistant');
+
+    return (
+      <SafeAreaView style={st.screen}>
+        <StatusBar style={dark ? 'light' : 'dark'} />
+        <View style={[st.screenTitleRow, { paddingHorizontal: 16, paddingTop: 8 }]}>
+          <TouchableOpacity
+            onPress={() => {
+              stopSpeaking();
+              setAiOpen(false);
+            }}
+            accessibilityLabel={t.prev}
+            style={{ padding: 4 }}
+          >
+            <Ionicons name="arrow-back" size={32} color={c.text} />
+          </TouchableOpacity>
+          <Text style={[st.guideHeader, { flex: 1, marginLeft: 10 }]}>{t.aiTitle}</Text>
+          {aiMessages.length > 0 && (
+            <TouchableOpacity
+              onPress={() => {
+                stopSpeaking();
+                setAiMessages([]);
+                setAiError('');
+              }}
+              accessibilityLabel={t.aiClear}
+              style={{ padding: 4 }}
+            >
+              <Ionicons name="refresh" size={30} color={c.primary} />
+            </TouchableOpacity>
+          )}
+        </View>
+
+        <ScrollView
+          ref={aiScroll}
+          contentContainerStyle={[st.content, { paddingBottom: 8 }]}
+          onContentSizeChange={() => aiScroll.current?.scrollToEnd({ animated: true })}
+          keyboardShouldPersistTaps="handled"
+        >
+          <View style={[st.bubble, st.bubbleAi]}>
+            <Text style={st.bubbleText}>{t.aiWelcome}</Text>
+          </View>
+          {aiMessages.length === 0 &&
+            [t.aiEx1, t.aiEx2, t.aiEx3].map((ex) => (
+              <TouchableOpacity key={ex} style={st.aiChip} onPress={() => askAi(ex)}>
+                <Ionicons name="help-circle-outline" size={24} color={c.primary} />
+                <Text style={st.aiChipText}>{ex}</Text>
+              </TouchableOpacity>
+            ))}
+          {aiMessages.map((m, i) => (
+            <View key={i} style={[st.bubble, m.role === 'user' ? st.bubbleUser : st.bubbleAi]}>
+              <Text style={[st.bubbleText, m.role === 'user' && { color: '#FFFFFF' }]}>{m.content}</Text>
+              {m === lastAnswer && <SpeakButton text={m.content} />}
+            </View>
+          ))}
+          {aiLoading && (
+            <View style={[st.bubble, st.bubbleAi, { flexDirection: 'row', alignItems: 'center', gap: 10 }]}>
+              <ActivityIndicator color={c.primary} />
+              <Text style={st.bubbleText}>{t.aiThinking}</Text>
+            </View>
+          )}
+          {aiError ? <Text style={[st.errorText, { color: c.red, marginTop: 0 }]}>{aiError}</Text> : null}
+        </ScrollView>
+
+        <View style={st.aiInputArea}>
+          <Text style={[st.taskTime, { fontSize: 14 }]}>{t.aiWarning}</Text>
+          <View style={st.aiInputRow}>
+            <TextInput
+              style={[st.input, { flex: 1, maxHeight: 130 }]}
+              value={aiInput}
+              onChangeText={(v) => {
+                setAiInput(v);
+                if (aiError) setAiError('');
+              }}
+              placeholder={t.aiPlaceholder}
+              placeholderTextColor={c.sub}
+              multiline
+              maxLength={500}
+            />
+            <TouchableOpacity
+              style={[st.aiSend, aiLoading && { opacity: 0.5 }]}
+              onPress={() => askAi()}
+              disabled={aiLoading}
+              accessibilityLabel="Send"
+            >
+              <Ionicons name="send" size={28} color="#FFFFFF" />
+            </TouchableOpacity>
+          </View>
+          <Text style={[st.taskTime, { fontSize: 14 }]}>{t.aiMicHint}</Text>
+        </View>
+      </SafeAreaView>
+    );
+  }
+
   // ----- Одна инструкция, шаг за шагом -----
   const guide = guideId ? GUIDES.find((g) => g.id === guideId) : undefined;
   if (guide) {
@@ -1493,26 +1732,29 @@ export default function App() {
   // ----- Главная -----
   const Home = (
     <ScrollView contentContainerStyle={{ paddingBottom: 24 }}>
-      <View style={st.header}>
-        <View style={st.decor} pointerEvents="none">
-          <View style={[st.mountain, { right: 90, borderBottomWidth: 90, borderLeftWidth: 90, borderRightWidth: 90, borderBottomColor: c.mountainFar }]} />
-          <View style={[st.mountain, { right: -30, borderBottomWidth: 120, borderLeftWidth: 110, borderRightWidth: 110, borderBottomColor: c.mountainNear }]} />
-          <View style={[st.hill, { backgroundColor: c.hill }]} />
+      <ImageBackground source={HEADER_IMAGE} style={st.header} imageStyle={st.headerImage} resizeMode="cover">
+        {/* В тёмной теме затемняем фото, чтобы текст читался */}
+        {dark && <View style={[StyleSheet.absoluteFill, { backgroundColor: 'rgba(8,14,26,0.55)' }]} pointerEvents="none" />}
+        {/* Плавный переход фото в фон страницы */}
+        <View style={st.headerFade} pointerEvents="none">
+          {[0.15, 0.35, 0.55, 0.75, 1].map((o) => (
+            <View key={o} style={{ height: 7, backgroundColor: c.bg, opacity: o }} />
+          ))}
         </View>
 
         <View style={st.logoRow}>
           <Image source={LOGO} style={st.logoBox} resizeMode="contain" accessibilityIgnoresInvertColors />
-          <Text style={st.logoText}>Qamqor</Text>
+          <Text style={[st.logoText, st.headerShadow]}>Qamqor</Text>
           <TouchableOpacity style={st.gear} onPress={() => setTab('settings')} accessibilityLabel={t.tabSettings}>
             <Ionicons name="settings" size={26} color={c.primary} />
           </TouchableOpacity>
         </View>
-        <Text style={st.greeting}>{greeting}</Text>
+        <Text style={[st.greeting, st.headerShadow]}>{greeting}</Text>
         <View style={st.dateRow}>
-          <Ionicons name="calendar-outline" size={20 * k} color={c.text} />
-          <Text style={st.dateText}>{formatDate(new Date(), lang)}</Text>
+          <Ionicons name="calendar-outline" size={20 * k} color={dark ? '#FFFFFF' : '#0F1B2D'} />
+          <Text style={[st.dateText, st.headerShadow]}>{formatDate(new Date(), lang)}</Text>
         </View>
-      </View>
+      </ImageBackground>
 
       <View style={st.content}>
         <View style={st.sectionRow}>
@@ -1568,8 +1810,10 @@ export default function App() {
   );
 
   // ----- Дела -----
-  const isToday = (x: Task) => x.when === 'today' || x.repeat === 'daily';
-  const shown = tasks.filter((x) => (filter === 'all' ? true : filter === 'today' ? isToday(x) : !isToday(x)));
+  const isToday = (x: Task) => dayOf(x) === 'today';
+  const shown = tasks.filter((x) =>
+    filter === 'all' ? true : filter === 'today' ? isToday(x) : !isToday(x) && dayOf(x) !== 'past',
+  );
   const Tasks = (
     <ScrollView contentContainerStyle={st.content}>
       <ScreenTitle
@@ -1611,6 +1855,16 @@ export default function App() {
   const Guides = (
     <ScrollView contentContainerStyle={st.content}>
       <ScreenTitle title={t.guidesTitle} />
+      <TouchableOpacity style={st.aiEntry} onPress={() => setAiOpen(true)}>
+        <View style={st.aiEntryIcon}>
+          <Ionicons name="sparkles" size={34 * k} color="#FFFFFF" />
+        </View>
+        <View style={{ flex: 1 }}>
+          <Text style={[st.taskTitle, { color: '#FFFFFF' }]}>{t.aiEntry}</Text>
+          <Text style={[st.taskTime, { color: '#E3EEFC' }]}>{t.aiEntrySub}</Text>
+        </View>
+        <Ionicons name="chevron-forward" size={28} color="#FFFFFF" />
+      </TouchableOpacity>
       <Text style={st.taskTime}>{t.guidesHint}</Text>
       {GUIDES.map((g) => (
         <TouchableOpacity
@@ -1762,7 +2016,10 @@ function makeStyles(c: Colors, k: number) {
     screen: { flex: 1, backgroundColor: c.bg, paddingTop: RNStatusBar.currentHeight ?? 0 },
     content: { padding: 16, gap: 16 },
 
-    header: { backgroundColor: c.headerBg, paddingHorizontal: 20, paddingTop: 16, paddingBottom: 56, overflow: 'hidden' },
+    header: { backgroundColor: c.headerBg, paddingHorizontal: 20, paddingTop: 16, paddingBottom: 130, overflow: 'hidden' },
+    headerImage: { resizeMode: 'cover' },
+    headerFade: { position: 'absolute', left: 0, right: 0, bottom: 0 },
+    headerShadow: { textShadowColor: c.bg === '#0E1726' ? 'rgba(0,0,0,0.6)' : 'rgba(255,255,255,0.8)', textShadowOffset: { width: 0, height: 1 }, textShadowRadius: 6 },
     decor: { position: 'absolute', left: 0, right: 0, bottom: 0, height: 130 },
     mountain: { position: 'absolute', bottom: 0, width: 0, height: 0, borderLeftColor: 'transparent', borderRightColor: 'transparent' },
     hill: { position: 'absolute', left: 0, right: 0, bottom: 0, height: 22 },
@@ -1770,9 +2027,9 @@ function makeStyles(c: Colors, k: number) {
     logoBox: { width: 48, height: 48 },
     logoText: { flex: 1, fontSize: 28, fontWeight: '800', color: c.primary },
     gear: { width: 48, height: 48, borderRadius: 24, backgroundColor: c.card, alignItems: 'center', justifyContent: 'center' },
-    greeting: { fontSize: f(32), fontWeight: '800', color: c.text, marginTop: 18 },
+    greeting: { fontSize: f(32), fontWeight: '800', color: c.bg === '#0E1726' ? '#FFFFFF' : '#0F1B2D', marginTop: 18 },
     dateRow: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 6 },
-    dateText: { fontSize: f(19), color: c.text },
+    dateText: { fontSize: f(19), fontWeight: '600', color: c.bg === '#0E1726' ? '#FFFFFF' : '#0F1B2D' },
 
     sectionRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
     sectionTitle: { flex: 1, fontSize: f(21), fontWeight: '700', color: c.text },
@@ -1829,6 +2086,17 @@ function makeStyles(c: Colors, k: number) {
     sosBar: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 12, marginHorizontal: 12, marginBottom: 8, marginTop: 6, borderRadius: 22, paddingVertical: 16 },
     sosBarTitle: { fontSize: 30, fontWeight: '900', color: '#FFFFFF' },
     sosBarSub: { fontSize: f(22), fontWeight: '700', color: '#FFFFFF' },
+    aiEntry: { flexDirection: 'row', alignItems: 'center', gap: 14, backgroundColor: c.primary, borderRadius: 22, padding: 18 },
+    aiEntryIcon: { width: 60, height: 60, borderRadius: 18, backgroundColor: 'rgba(255,255,255,0.22)', alignItems: 'center', justifyContent: 'center' },
+    bubble: { borderRadius: 20, padding: 16, maxWidth: '92%', gap: 8 },
+    bubbleAi: { alignSelf: 'flex-start', backgroundColor: c.card, borderWidth: 1, borderColor: c.border },
+    bubbleUser: { alignSelf: 'flex-end', backgroundColor: c.primary },
+    bubbleText: { fontSize: f(20), color: c.text, lineHeight: f(29) },
+    aiChip: { flexDirection: 'row', alignItems: 'center', gap: 10, backgroundColor: c.primarySoft, borderRadius: 18, paddingVertical: 14, paddingHorizontal: 16 },
+    aiChipText: { flex: 1, fontSize: f(19), fontWeight: '600', color: c.text },
+    aiInputArea: { borderTopWidth: 1, borderTopColor: c.border, backgroundColor: c.card, paddingHorizontal: 12, paddingTop: 8, paddingBottom: 12, gap: 6 },
+    aiInputRow: { flexDirection: 'row', alignItems: 'flex-end', gap: 10 },
+    aiSend: { width: 60, height: 60, borderRadius: 30, backgroundColor: c.primary, alignItems: 'center', justifyContent: 'center' },
     speakButton: { flexDirection: 'row', alignItems: 'center', gap: 10, borderWidth: 2, borderColor: c.primary, borderRadius: 30, paddingVertical: 12, paddingHorizontal: 24, marginTop: 8 },
     speakText: { fontSize: f(20), fontWeight: '700', color: c.primary },
     emGrid: { alignSelf: 'stretch', gap: 10, marginTop: 8 },
