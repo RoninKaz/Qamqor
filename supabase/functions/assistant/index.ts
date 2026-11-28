@@ -2,9 +2,13 @@
 // Хранит ключ OpenAI у себя и отвечает на вопросы пожилых людей о телефоне и цифровых услугах.
 // Ключ задаётся в Supabase: Edge Functions → Secrets → OPENAI_API_KEY.
 // Модель можно поменять секретом OPENAI_MODEL (по умолчанию gpt-4o-mini).
+// Голосовые вопросы: приложение присылает запись (multipart/form-data, поле audio),
+// функция превращает её в текст. Модель распознавания: секрет OPENAI_STT_MODEL (по умолчанию whisper-1).
 
 const OPENAI_API_KEY = Deno.env.get('OPENAI_API_KEY') ?? '';
 const OPENAI_MODEL = Deno.env.get('OPENAI_MODEL') ?? 'gpt-4o-mini';
+const OPENAI_STT_MODEL = Deno.env.get('OPENAI_STT_MODEL') ?? 'whisper-1';
+const MAX_AUDIO_BYTES = 5_000_000; // около 5 минут речи, запись в приложении не длиннее 30 секунд
 
 const MAX_QUESTION = 500; // символов в одном вопросе
 const MAX_HISTORY = 6; // сколько прошлых сообщений учитывать
@@ -47,6 +51,41 @@ Deno.serve(async (req) => {
   if (req.method !== 'POST') return json({ error: 'method_not_allowed' }, 405);
   if (!OPENAI_API_KEY) return json({ error: 'not_configured' }, 500);
 
+  // ----- Голосовой вопрос: запись → текст -----
+  const contentType = req.headers.get('content-type') ?? '';
+  if (contentType.includes('multipart/form-data')) {
+    try {
+      const form = await req.formData();
+      const audio = form.get('audio');
+      const lang = form.get('lang') === 'ru' ? 'ru' : 'kk';
+      if (!(audio instanceof File)) return json({ error: 'no_audio' }, 400);
+      if (audio.size === 0 || audio.size > MAX_AUDIO_BYTES) return json({ error: 'bad_audio_size' }, 400);
+
+      const fd = new FormData();
+      fd.append('file', audio, 'question.m4a');
+      fd.append('model', OPENAI_STT_MODEL);
+      fd.append('language', lang); // подсказка: казахский или русский
+
+      const res = await fetch('https://api.openai.com/v1/audio/transcriptions', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${OPENAI_API_KEY}` },
+        body: fd,
+      });
+      if (!res.ok) {
+        console.error('OpenAI transcription error', res.status, await res.text());
+        return json({ error: 'stt_error', status: res.status }, 502);
+      }
+      const data = await res.json();
+      const text = typeof data?.text === 'string' ? data.text.trim() : '';
+      if (!text) return json({ error: 'empty_text' }, 502);
+      return json({ text: text.slice(0, MAX_QUESTION) });
+    } catch (e) {
+      console.error('Transcription failed', e);
+      return json({ error: 'stt_failed' }, 400);
+    }
+  }
+
+  // ----- Текстовый вопрос -----
   let body: { question?: unknown; lang?: unknown; history?: unknown };
   try {
     body = await req.json();
